@@ -10,6 +10,7 @@ import time
 from tutor import config
 
 _client = None
+LOG: list[dict] = []  # one entry per LLM call: model, seconds, token counts
 
 
 def get_client():
@@ -33,16 +34,36 @@ def chat(messages: list[dict], model: str | None = None, temperature: float = 0.
 
     messages: e.g. [{"role": "system", "content": "..."}, {"role": "user", "content": "..."}]
     """
-    # TODO (Task 0, Level 1)
-    # 1. client = get_client()
-    # 2. call client.chat.completions.create(model=..., messages=..., temperature=..., max_tokens=...)
-    # 3. return the text of the reply: response.choices[0].message.content (use "" if it is None)
-    # Bonus: free tiers sometimes refuse with a "rate limit" error. Wrap the call in a loop that
-    #        retries `retries` times, waiting a few seconds (time.sleep) between attempts.
     model = model or config.LLM_MODEL
     if not model:
         raise RuntimeError("LLM_MODEL is not set in your .env")
-    raise NotImplementedError("Task 0: implement chat()")
+    client = get_client()
+    for attempt in range(retries):
+        try:
+            start = time.perf_counter()
+            response = client.chat.completions.create(
+                model=model, messages=messages, temperature=temperature, max_tokens=max_tokens)
+            break
+        except Exception:
+            if attempt == retries - 1:
+                raise
+            time.sleep(5 * 2 ** attempt)  # 5s, 10s, 20s, ...
+    usage = getattr(response, "usage", None)
+    LOG.append({"model": model, "seconds": time.perf_counter() - start,
+                "prompt_tokens": getattr(usage, "prompt_tokens", 0),
+                "completion_tokens": getattr(usage, "completion_tokens", 0)})
+    return response.choices[0].message.content or ""
+
+
+def summary() -> None:
+    """Print the number of calls, average latency and total tokens so far."""
+    if not LOG:
+        print("No LLM calls yet.")
+        return
+    avg = sum(e["seconds"] for e in LOG) / len(LOG)
+    prompt = sum(e["prompt_tokens"] for e in LOG)
+    completion = sum(e["completion_tokens"] for e in LOG)
+    print(f"{len(LOG)} calls, average {avg:.2f}s, {prompt} prompt + {completion} completion tokens")
 
 
 def ask(question: str, system: str = "You are a helpful tutor for data structures and algorithms.") -> str:
