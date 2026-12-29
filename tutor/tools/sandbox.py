@@ -186,8 +186,32 @@ def check_syntax(code: str, language: str = "python") -> list[SyntaxIssue]:
         Return one SyntaxIssue per "error:" line, with the line number and the text after
         "error: ". Ignore "warning:" and "note:" lines.
     """
-    # TODO (Task 1)
-    raise NotImplementedError("Task 1: check_syntax")
+    if language == "python":
+        try:
+            compile(code, "main.py", "exec")
+        except SyntaxError as exc:
+            line = exc.lineno or 1
+            return [SyntaxIssue(line, exc.msg)]
+        return []
+    if language == "cpp":
+        if not cpp_available():
+            return []
+        p = subprocess.run(
+            [CPP_COMPILER, "-std=c++17", "-fsyntax-only", "-x", "c++", "-"],
+            input=code, capture_output=True, text=True,
+        )
+        issues = []
+        for line in p.stderr.splitlines():
+            if "error:" not in line:
+                continue
+            match = re.search(r"<stdin>:(\d+)(?::\d+)?:", line)
+            if not match:
+                match = re.search(r":(\d+)(?::\d+)?:\s*.*error:", line)
+            if match:
+                message = line.split("error:", 1)[1].strip()
+                issues.append(SyntaxIssue(int(match.group(1)), message))
+        return issues
+    raise ValueError(f"unknown language: {language}")
 
 
 # ----------------------------------------------------------------------------
@@ -208,8 +232,21 @@ def classify(returncode: int | None, stderr: str, timed_out: bool) -> str:
     On Linux and macOS, a program killed by signal S gets returncode -S.
     Use hasattr(signal, "SIGXFSZ") before using a signal name: Windows doesn't have them.
     """
-    # TODO (Task 1)
-    raise NotImplementedError("Task 1: classify")
+    if timed_out:
+        return "TLE"
+    if returncode == 0:
+        return "OK"
+    if "MemoryError" in stderr:
+        return "MLE"
+    if "File too large" in stderr:
+        return "OLE"
+    if hasattr(signal, "SIGXFSZ") and returncode == -signal.SIGXFSZ:
+        return "OLE"
+    if hasattr(signal, "SIGXCPU") and returncode == -signal.SIGXCPU:
+        return "TLE"
+    if hasattr(signal, "SIGKILL") and returncode == -signal.SIGKILL:
+        return "MLE"
+    return "RE"
 
 
 # ----------------------------------------------------------------------------
@@ -235,8 +272,32 @@ def run_code(code: str, language: str = "python", input_text: str = "", time_lim
       3. rc, out, err, timed_out, seconds = _run_with_limits(cmd, input_text, folder, ...)
       4. Return RunResult(classify(rc, err, timed_out), out, err[-4000:], rc, seconds)
     """
-    # TODO (Task 1)
-    raise NotImplementedError("Task 1: run_code")
+    if language not in LANGUAGES:
+        raise ValueError(f"unknown language: {language}")
+    with tempfile.TemporaryDirectory() as folder:
+        if language == "python":
+            issues = check_syntax(code, language)
+            if issues:
+                stderr = "\n".join(f"line {issue.line}: {issue.message}" for issue in issues)
+                return RunResult("CE", "", stderr, None, 0.0)
+            main = os.path.join(folder, "main.py")
+            guard = os.path.join(folder, "guard.py")
+            with open(main, "w", encoding="utf-8") as f:
+                f.write(code)
+            with open(guard, "w", encoding="utf-8") as f:
+                f.write(GUARD)
+            cmd = [sys.executable, "-I", guard, main]
+            run_memory = memory_mb
+        else:
+            exe, messages = compile_cpp(code, folder)
+            if exe is None:
+                return RunResult("CE", "", messages, None, 0.0)
+            cmd = [exe]
+            run_memory = None
+        rc, out, err, timed_out, seconds = _run_with_limits(
+            cmd, input_text, folder, time_limit, run_memory, output_mb
+        )
+    return RunResult(classify(rc, err, timed_out), out, err[-4000:], rc, seconds)
 
 
 def run_python(code: str, stdin: str = "", time_limit: float = 2.0, memory_mb: int = 256,
@@ -272,6 +333,12 @@ def verify_repair(original: str, repaired: str, flagged_lines: list[int],
     Why so strict? The repair is a private copy used only to test the LOGIC. If it quietly
     fixed a logic bug too, the tutor would test a different program from the student's.
     """
-    # OPTIONAL (Task 1, no marks): the line below is a stand-in so the tutor still runs.
-    # Replace it with your own code if you want to go further.
-    return False, "verify_repair is optional and not written yet, so a syntax repair is never trusted"
+    changed = changed_lines(original, repaired)
+    unexpected = sorted(changed - set(flagged_lines))
+    if unexpected:
+        return False, f"changed line {unexpected[0]}, which was not flagged"
+    issues = check_syntax(repaired, language)
+    if issues:
+        issue = issues[0]
+        return False, f"still does not compile: line {issue.line}: {issue.message}"
+    return True, "ok"

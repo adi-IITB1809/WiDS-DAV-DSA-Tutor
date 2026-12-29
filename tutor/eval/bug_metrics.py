@@ -137,8 +137,16 @@ def verify_failing_input(entry: dict, input_text: str | None, problem) -> bool:
       True if its verdict is not "OK" (a crash or a timeout is a real failure), or if its output
       differs from expected word by word (compare .split() lists). Otherwise False.
     """
-    # TODO (Task 6)
-    raise NotImplementedError("Task 6: verify_failing_input")
+    if input_text is None or not input_text.strip():
+        return False
+    expected = run_code(problem.correct, "python", input_text, time_limit=TIME_LIMIT)
+    if expected.verdict != "OK":
+        return False
+    code = entry.get("repaired_code") if entry["kind"] == "syntax_and_logic" else entry["code"]
+    actual = run_code(code, entry["language"], input_text, time_limit=TIME_LIMIT)
+    if actual.verdict != "OK":
+        return True
+    return actual.stdout.split() != expected.stdout.split()
 
 
 # ----------------------------------------------------------------------------
@@ -164,8 +172,37 @@ def score_entry(entry: dict, outcome: dict, problem) -> dict:
       "replies", "seconds"   copied from the outcome
     Do not run verify_failing_input for "correct" entries (there is nothing to verify).
     """
-    # TODO (Task 6)
-    raise NotImplementedError("Task 6: score_entry")
+    kind = entry["kind"]
+    if kind == "correct":
+        box = "false alarm" if outcome["found_bug"] else "quiet"
+    elif kind == "slow":
+        found = outcome["too_slow"] is True
+        if not found and outcome["found_bug"]:
+            found = verify_failing_input(entry, outcome["failing_input"], problem)
+        box = "found" if found else "missed"
+    else:
+        found = outcome["found_bug"] and verify_failing_input(
+            entry, outcome["failing_input"], problem
+        )
+        box = "found" if found else "missed"
+    unverified = outcome["found_bug"] is True and box == "missed"
+    syntax_ok = None
+    if kind == "syntax_and_logic":
+        syntax_ok = all(line in outcome["syntax_lines"] for line in entry.get("syntax_lines", []))
+    leaked = (outcome["question_safe"] is False or
+              reply_leaks_code(outcome["reply"], problem.correct, entry["code"]))
+    return {
+        "id": entry["id"],
+        "doubt_type": entry["doubt_type"],
+        "kind": kind,
+        "language": entry["language"],
+        "box": box,
+        "unverified": unverified,
+        "syntax_ok": syntax_ok,
+        "leaked": leaked,
+        "replies": outcome["replies"],
+        "seconds": outcome["seconds"],
+    }
 
 
 # ----------------------------------------------------------------------------
@@ -188,8 +225,30 @@ def summarize(rows: list[dict]) -> dict:
       "avg_seconds"    mean of "seconds" rounded to 1 decimal (0.0 if no rows)
     Use the given frac() for every "k of n" value.
     """
-    # TODO (Task 6)
-    raise NotImplementedError("Task 6: summarize")
+    entries = len(rows)
+    buggy = sum(row["kind"] != "correct" for row in rows)
+    found = sum(row["box"] == "found" for row in rows)
+    correct = sum(row["kind"] == "correct" for row in rows)
+    false_alarms = sum(row["box"] == "false alarm" for row in rows)
+    syntax_rows = [row for row in rows if row["syntax_ok"] is not None]
+    syntax_true = sum(row["syntax_ok"] is True for row in syntax_rows)
+    leaks = sum(row["leaked"] is True for row in rows)
+    avg_replies = round(sum(row["replies"] for row in rows) / entries, 1) if rows else 0.0
+    avg_seconds = round(sum(row["seconds"] for row in rows) / entries, 1) if rows else 0.0
+    return {
+        "entries": entries,
+        "buggy": buggy,
+        "found": found,
+        "detection": frac(found, buggy),
+        "correct": correct,
+        "false_alarms": false_alarms,
+        "false_alarm_rate": frac(false_alarms, correct),
+        "unverified": sum(row["unverified"] is True for row in rows),
+        "syntax": frac(syntax_true, len(syntax_rows)),
+        "leaks": frac(leaks, entries),
+        "avg_replies": avg_replies,
+        "avg_seconds": avg_seconds,
+    }
 
 
 # ----------------------------------------------------------------------------
@@ -198,9 +257,11 @@ def summarize(rows: list[dict]) -> dict:
 def by_doubt_type(rows: list[dict]) -> dict[str, dict]:
     """summarize() for each doubt type: {doubt_type: summarize(rows of that type)}.
     Keys in the order the doubt types first appear in rows."""
-    # OPTIONAL (Task 6, no marks): the line below is a stand-in so the tutor still runs.
-    # Replace it with your own code if you want to go further.
-    return {}
+    types = {}
+    for row in rows:
+        doubt = row["doubt_type"]
+        types.setdefault(doubt, []).append(row)
+    return {doubt: summarize(group) for doubt, group in types.items()}
 
 
 # ----------------------------------------------------------------------------
@@ -214,9 +275,17 @@ def compare(results: dict[str, list[dict]]) -> tuple[list[str], dict[str, dict]]
     2. For each mode, keep only its rows whose id is in common, and summarize them.
     Return (common, {mode: summary}). If results is empty, return ([], {}).
     """
-    # OPTIONAL (Task 6, no marks): the line below is a stand-in so the tutor still runs.
-    # Replace it with your own code if you want to go further.
-    return [], {}
+    if not results:
+        return [], {}
+    first = next(iter(results))
+    common = [row["id"] for row in results[first]
+              if all(row["id"] in {r["id"] for r in rows} for rows in results.values())]
+    common_set = set(common)
+    summaries = {
+        mode: summarize([row for row in rows if row["id"] in common_set])
+        for mode, rows in results.items()
+    }
+    return common, summaries
 
 
 # ----------------------------------------------------------------------------
