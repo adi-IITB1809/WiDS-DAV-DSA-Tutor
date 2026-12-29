@@ -1,8 +1,9 @@
 # Week 2 Report: Aditya (adi-IITB1809)
 
 ## Setup
-- Laptop OS (and WSL or Colab?): Linux
+- Laptop OS (and WSL or Colab?): Windows, with WSL (Ubuntu)
 - Ollama model I used: None; I used the no-model/fallback path
+- AI help with this report: I decided the points and gave them to an AI tool, which reworded them.
 
 ## Task 1: Running code safely
 1. What I tried first: I implemented syntax checking, verdict classification, and the sandbox run path for Python and C++.
